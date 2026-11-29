@@ -98,7 +98,7 @@ async def test_balancing_and_mode_changes_do_not_trigger_urgent_snapshot() -> No
         assert snapshot["balancing_active"] is True
         assert snapshot["alarm"] is False
         assert snapshot["protection"] is False
-        assert snapshot["event_flags"] == {"intermittent_charge": True}
+        assert snapshot["event_flags"] == {"static_equalization": True}
     finally:
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
