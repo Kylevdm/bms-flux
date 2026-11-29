@@ -17,7 +17,9 @@ opened exclusively.
   published under another serial. A `link` sensor per pack reports
   `ok` / `silent` / `fingerprint_mismatch`.
 - **Home Assistant**: one MQTT device per pack (voltage, current, reported SoC,
-  cells, temperatures, FET and alarm states), plus a bms-flux device that
+  cells, temperatures, FET and alarm states, with `Alarm` and `Protection`
+  listing their active flags and a `Warnings` sensor naming them in one line),
+  plus a bms-flux device that
   carries the bank (bank current and power, capacity-weighted reported SoC,
   SoC spread), bus health (`bus` enum, `bus_problem`, CRC error rate,
   unmapped addresses). Snapshots publish every 10 s and immediately when an
@@ -75,6 +77,25 @@ bms-flux probe --bus /dev/serial/by-id/usb-1a86_USB_Serial-if00-port0
 Home Assistant users install the add-on from this repository instead; see
 `bms_flux_addon/DOCS.md`. Compose users build the same image with
 `docker compose build` (set `BMS_FLUX_VERSION` to the release tag).
+
+## Protocol sources
+
+The Seplos V3 decode follows these references:
+
+- [Seplos BMS3.0 Modbus-RTU protocol (vendor PDF)](https://github.com/marcelrv/seplosBMSv3/blob/main/docu/BMS3.0%20Modbus-RTU%20Protocol.pdf):
+  block layout and the TB bit tables.
+- [marcelrv/seplosBMSv3](https://github.com/marcelrv/seplosBMSv3), in particular
+  [`pic.md`](https://github.com/marcelrv/seplosBMSv3/blob/main/pic.md): a
+  community bit-by-bit map of the PIC coils.
+- [syssi/esphome-seplos-bms](https://github.com/syssi/esphome-seplos-bms): the
+  ESPHome V3 BLE decoders.
+- [Issue #3](https://github.com/Kylevdm/bms-flux/issues/3): the protocol notes
+  for this project, including where the sources disagree.
+
+The vendor PDF points the equalization state byte (PIC byte 16, `0x1280`) at
+TB08, but its bits follow TB12, as `pic.md` also has it: on live captures bit 0
+tracks pack balancing exactly. bms-flux decodes it as TB12. Bits a source marks
+reserved keep their absolute coil number (`bit_117`, for example).
 
 ## Development
 

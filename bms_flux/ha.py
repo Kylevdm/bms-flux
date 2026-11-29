@@ -104,11 +104,15 @@ class SnapshotPublisher:
                 }
                 if name in ("alarm", "protection"):
                     component["device_class"] = "problem"
+                    component["json_attributes_topic"] = f"bms_flux/{pack.serial}/state"
+                    component["json_attributes_template"] = (
+                        "{{ value_json." + name + "_flags | tojson }}"
+                    )
                 if name.startswith("cell_"):
                     component["entity_category"] = "diagnostic"
                     component["enabled_by_default"] = False
                 components[name] = component
-            for name in ("events", "system_state"):
+            for name in ("events", "system_state", "warnings"):
                 components[name] = {
                     "platform": "sensor",
                     "name": name.replace("_", " ").capitalize(),
@@ -120,6 +124,7 @@ class SnapshotPublisher:
             components["events"]["json_attributes_template"] = (
                 "{{ value_json.event_flags | tojson }}"
             )
+            components["warnings"]["icon"] = "mdi:alert-circle-outline"
             components["system_state"]["device_class"] = "enum"
             components["system_state"]["options"] = [*SYSTEM_STATES, "unknown"]
             for component in components.values():

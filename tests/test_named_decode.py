@@ -94,7 +94,7 @@ async def test_pia_diagnostics_have_vendor_scales_and_discovery() -> None:
         (12, 64, "output_short_circuit", False, True),
         (13, 4, "second_level_charge_latch", False, True),
         (14, 8, "soc_protection", False, True),
-        (16, 32, "under_soc_protection", False, True),
+        (17, 4, "charge_mosfet_fault", False, True),
         (17, 128, "aerosol_fault", False, True),
     ],
 )
@@ -120,7 +120,80 @@ async def test_named_events_and_rollups(
         assert snapshot["protection"] is protection
         assert snapshot["events"] == 1
         assert snapshot["event_flags"] == {name: True}
+        assert snapshot["alarm_flags"] == ({name: True} if alarm else {})
+        assert snapshot["protection_flags"] == ({name: True} if protection else {})
         assert snapshot["voltage"] == 51.77
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+
+@pytest.mark.asyncio
+async def test_warnings_name_protections_then_alarms_with_cells_folded() -> None:
+    packs = [Pack(address=1, serial="PACK")]
+    transport, sink, clock = FakeTransport(), MemoryMQTT(), ManualClock()
+    task = asyncio.create_task(Bridge(transport, SeplosV3Decoder(), sink, packs, clock).run())
+    try:
+        await settle()
+        transport.chunks.put_nowait(frame())
+        transport.chunks.put_nowait(block(4, bytes(52)) + block(1, bytes(18)))
+        await settle()
+        assert pack_snapshots(sink)[-1][1]["warnings"] == "none"
+        clock.advance(3)
+        payload = bytearray(18)
+        payload[3] = 0x84  # cells 11 and 16 high voltage
+        payload[9] = 0x03  # cell high voltage alarm, cell overvoltage protection
+        payload[16] = 0x01  # equalization module open: balancing, not a warning
+        payload[17] = 0x04  # charge MOSFET fault
+        transport.chunks.put_nowait(block(1, bytes(payload)))
+        await settle()
+        snapshot = pack_snapshots(sink)[-1][1]
+        assert snapshot["warnings"] == (
+            "Cell overvoltage protection, charge MOSFET fault, "
+            "cell high voltage alarm, cells 11, 16 high voltage"
+        )
+        assert snapshot["alarm_flags"] == {
+            "cell_11_high_voltage": True,
+            "cell_16_high_voltage": True,
+            "cell_high_voltage_alarm": True,
+        }
+        assert snapshot["protection_flags"] == {
+            "cell_overvoltage_protection": True,
+            "charge_mosfet_fault": True,
+        }
+        assert snapshot["equalization_module_open"] is True
+        components = sink.messages[0][1]["components"]
+        assert isinstance(components, dict)
+        assert components["warnings"]["platform"] == "sensor"
+        assert components["warnings"]["value_template"] == "{{ value_json.warnings }}"
+        for name in ("alarm", "protection"):
+            assert components[name]["json_attributes_topic"] == "bms_flux/PACK/state"
+            assert components[name]["json_attributes_template"] == (
+                "{{ value_json." + name + "_flags | tojson }}"
+            )
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+
+@pytest.mark.asyncio
+async def test_balancing_state_byte_raises_no_alarm_or_protection() -> None:
+    packs = [Pack(address=1, serial="PACK")]
+    transport, sink, clock = FakeTransport(), MemoryMQTT(), ManualClock()
+    task = asyncio.create_task(Bridge(transport, SeplosV3Decoder(), sink, packs, clock).run())
+    try:
+        await settle()
+        transport.chunks.put_nowait(frame())
+        payload = bytearray(18)
+        payload[16] = 0xFF
+        transport.chunks.put_nowait(block(4, bytes(52)) + block(1, bytes(payload)))
+        await settle()
+        snapshot = pack_snapshots(sink)[-1][1]
+        assert snapshot["alarm"] is False
+        assert snapshot["protection"] is False
+        assert snapshot["warnings"] == "none"
     finally:
         task.cancel()
         with pytest.raises(asyncio.CancelledError):

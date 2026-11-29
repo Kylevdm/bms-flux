@@ -8,7 +8,9 @@ import struct
 
 from bms_flux.readings import DecodedBlock, FieldValue
 
-# Byte 8 is TB09, followed by TB02/03/04/05/16/06/07/08/15.
+# Byte 8 is TB09, followed by TB02/03/04/05/16/06/07, the equalization state and TB15.
+# The vendor doc points the equalization byte (0x1280) at TB08, but its bits follow
+# TB12: bit 0 tracks the pack's balancing on live captures.
 PIC_TABLES: dict[int, tuple[str, ...]] = {
     8: ("discharge", "charge", "floating_charge", "full_charge", "standby", "turn_off"),
     9: (
@@ -57,14 +59,10 @@ PIC_TABLES: dict[int, tuple[str, ...]] = {
     14: ("bit_112", "bit_113", "soc_alarm", "soc_protection", "cell_difference_alarm"),
     15: ("discharge_fet", "charge_fet", "current_limit_fet", "heating"),
     16: (
-        "low_soc_alarm",
-        "intermittent_charge",
-        "external_switch_control",
-        "static_standby",
-        "history_recording",
-        "under_soc_protection",
-        "active_current_limiting",
-        "passive_current_limiting",
+        "equalization_module_open",
+        "static_equalization",
+        "static_equalization_timeout",
+        "equalization_temperature_limit",
     ),
     17: (
         "ntc_fault",
@@ -77,6 +75,7 @@ PIC_TABLES: dict[int, tuple[str, ...]] = {
         "aerosol_fault",
     ),
 }
+WORDS = {"mosfet": "MOSFET", "soc": "SoC", "ntc": "NTC", "afe": "AFE"}
 SYSTEM_STATES = ["discharge", "charge", "floating_charge", "full_charge", "standby", "turn_off"]
 
 
@@ -123,7 +122,9 @@ class SeplosV3Decoder:
             fields = {}
             fields["balancing_active"] = bool(frame[9] or frame[10])
             events: dict[str, bool] = {}
-            alarm = protection = False
+            alarm_flags: dict[str, bool] = {}
+            protection_flags: dict[str, bool] = {}
+            cells: dict[str, list[int]] = {}
             for bit in range(144):
                 byte, offset = divmod(bit, 8)
                 if 48 <= bit < 64:
@@ -131,12 +132,16 @@ class SeplosV3Decoder:
                     continue
                 name = f"bit_{bit}"
                 is_alarm = is_protection = False
+                cell, kind = 0, ""
                 if byte < 4:
-                    cell = bit + 1 if byte < 2 else bit - 15
-                    name = f"cell_{cell}_{'low' if byte < 2 else 'high'}_voltage"
+                    cell = bit % 16 + 1
+                    kind = f"{'low' if byte < 2 else 'high'} voltage"
+                    name = f"cell_{cell}_{kind.replace(' ', '_')}"
                     is_alarm = True
                 elif byte < 6:
-                    name = f"cell_{offset + 1}_{'low' if byte == 4 else 'high'}_temperature"
+                    cell = offset + 1
+                    kind = f"{'low' if byte == 4 else 'high'} temperature"
+                    name = f"cell_{cell}_{kind.replace(' ', '_')}"
                     is_alarm = True
                 elif byte in PIC_TABLES and offset < len(PIC_TABLES[byte]):
                     name = PIC_TABLES[byte][offset]
@@ -146,12 +151,19 @@ class SeplosV3Decoder:
                     )
                 active = bool(frame[3 + byte] & (1 << offset))
                 fields[name] = active
-                alarm |= active and is_alarm
-                protection |= active and is_protection
+                if active and is_alarm:
+                    alarm_flags[name] = True
+                    if cell:
+                        cells.setdefault(kind, []).append(cell)
+                if active and is_protection:
+                    protection_flags[name] = True
                 if active and byte not in (8, 15):
                     events[name] = True
-            fields["alarm"] = alarm
-            fields["protection"] = protection
+            fields["alarm"] = bool(alarm_flags)
+            fields["protection"] = bool(protection_flags)
+            fields["alarm_flags"] = alarm_flags
+            fields["protection_flags"] = protection_flags
+            fields["warnings"] = warnings(protection_flags, alarm_flags, cells)
             state = frame[11]
             fields["system_state"] = (
                 SYSTEM_STATES[state.bit_length() - 1]
@@ -164,3 +176,24 @@ class SeplosV3Decoder:
         else:
             return None
         return DecodedBlock(frame[0], timestamp, block, fields)
+
+
+def warnings(
+    protection_flags: dict[str, bool],
+    alarm_flags: dict[str, bool],
+    cells: dict[str, list[int]],
+) -> str:
+    """Name the active protections, then alarms, with per-cell flags folded by kind."""
+    parts = [
+        " ".join(WORDS.get(word, word) for word in name.split("_"))
+        for name in [*protection_flags, *alarm_flags]
+        if not name.startswith("cell_") or not name.split("_")[1].isdigit()
+    ]
+    for kind, numbers in cells.items():
+        label = "cell" if len(numbers) == 1 else "cells"
+        parts.append(f"{label} {', '.join(map(str, numbers))} {kind}")
+    if not parts:
+        return "none"
+    text = ", ".join(parts)
+    text = text[0].upper() + text[1:]
+    return text if len(text) <= 255 else text[:252] + "..."
