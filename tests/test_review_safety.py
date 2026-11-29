@@ -72,7 +72,7 @@ async def test_mismatched_findings_are_unavailable_and_not_republished(tmp_path:
         clock.advance(11)
         await settle()
         assert ("bms_flux/PACK/finding_availability", "offline", True) not in sink.messages
-        transport.chunks.put_nowait(pia(cycles=1))
+        transport.chunks.put_nowait(pia(cycles=1) + pia(cycles=1))
         await settle()
         assert ("bms_flux/PACK/finding_availability", "offline", True) in sink.messages
         sink.messages.clear()

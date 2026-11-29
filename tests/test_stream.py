@@ -96,7 +96,7 @@ async def test_unmapped_and_doubt_packs_are_not_streamed() -> None:
 
         # Fingerprint mismatch stops the stream for the mapped pack.
         count_before = len(stream_messages)
-        transport.chunks.put_nowait(pia(cycles=50))
+        transport.chunks.put_nowait(pia(cycles=50) + pia(cycles=50))
         await settle()
         transport.chunks.put_nowait(full_set())
         await settle()
