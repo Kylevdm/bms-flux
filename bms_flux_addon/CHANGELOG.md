@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2
+
+- Alarm and Protection now list their active flags as attributes, and a new Warnings sensor per pack names them in one line (protections first, per-cell flags folded by kind), or `none`.
+- Fixed false alarms while packs balance. PIC byte 16 is the equalization state (TB12), not TB08. Balancing was showing up as "low SoC alarm" and "under SoC protection". The byte now decodes as `equalization_module_open`, `static_equalization`, `static_equalization_timeout` and `equalization_temperature_limit`.
+- README links the Seplos V3 protocol sources.
+
 ## 0.1.1
 
 - A missing drift finding file on start is now logged at info ("No saved findings yet") instead of warning as if saved state were corrupt. Unreadable or corrupt state still warns.
