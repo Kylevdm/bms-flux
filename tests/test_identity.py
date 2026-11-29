@@ -7,7 +7,9 @@ from pathlib import Path
 import pytest
 
 from bms_flux.bridge import Bridge
+from bms_flux.identity import LinkState, PackIdentity
 from bms_flux.protocol.seplos_v3 import SeplosV3Decoder
+from bms_flux.readings import DecodedBlock, FieldValue
 from bms_flux.settings import Pack
 from tests.helpers import FakeTransport, ManualClock, MemoryMQTT, block, pack_snapshots, settle
 
@@ -57,7 +59,7 @@ async def test_startup_silent_and_recovery_snapshot(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cycles, discharge", [(99, 50), (100, 49)])
-async def test_counter_fall_latches_mismatch_and_never_publishes_wrong_serial(
+async def test_sustained_counter_fall_latches_mismatch_and_never_publishes_wrong_serial(
     cycles: int, discharge: int
 ) -> None:
     packs = [Pack(address=1, serial="PACK"), Pack(address=2, serial="OTHER")]
@@ -69,6 +71,9 @@ async def test_counter_fall_latches_mismatch_and_never_publishes_wrong_serial(
         await settle()
         baseline = payloads(sink, "bms_flux/PACK/state")
         assert len(baseline) == 1
+        transport.chunks.put_nowait(pia(cycles, discharge))
+        await settle()
+        assert payloads(sink, "bms_flux/PACK/link")[-1] == "ok"
         transport.chunks.put_nowait(pia(cycles, discharge))
         await settle()
         assert payloads(sink, "bms_flux/PACK/link")[-1] == "fingerprint_mismatch"
@@ -181,7 +186,10 @@ async def test_increasing_fingerprint_is_accepted_but_crc_failure_cannot_trip_gu
         assert isinstance(latest, dict)
         assert latest["cycles"] == 101
         assert latest["lifetime_discharge"] == 510
-        # A fall from the new high-water counters must also latch a mismatch.
+        # A sustained fall from the new confirmed counters must also latch a mismatch.
+        transport.chunks.put_nowait(pia(100, 50))
+        await settle()
+        assert payloads(sink, "bms_flux/PACK/link")[-1] == "ok"
         transport.chunks.put_nowait(pia(100, 50))
         await settle()
         assert payloads(sink, "bms_flux/PACK/link")[-1] == "fingerprint_mismatch"
@@ -273,6 +281,121 @@ async def test_recovery_snapshot_is_not_published_once_blocks_expire_mid_publish
         assert not payloads(sink, "bms_flux/PACK/state")
         assert payloads(sink, "bms_flux/PACK/link")[-1] == "silent"
         assert payloads(sink, "bms_flux/PACK/availability")[-1] == "offline"
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+
+def decoded(name: str = "PIA", cycles: int = 100, discharge: int = 50) -> DecodedBlock:
+    fields: dict[str, FieldValue] = (
+        {"cycles": cycles, "lifetime_discharge": discharge} if name == "PIA" else {"name": name}
+    )
+    return DecodedBlock(1, 0.0, name, fields)
+
+
+def link(identity: PackIdentity) -> LinkState:
+    return identity.links["PACK"]
+
+
+def baseline() -> PackIdentity:
+    identity = PackIdentity([Pack(address=1, serial="PACK")], silent_after_s=10)
+    for name in ("PIA", "PIB", "PIC"):
+        identity.accept(decoded(name), 0.0)
+    assert link(identity) == "ok"
+    return identity
+
+
+def latest_cycles(identity: PackIdentity) -> object:
+    return next(r.fields["cycles"] for r in identity.readings("PACK") if r.block == "PIA")
+
+
+@pytest.mark.parametrize("cycles, discharge", [(60000, 50), (100, 60000)])
+def test_lone_inflated_pia_never_becomes_the_mark(cycles: int, discharge: int) -> None:
+    identity = baseline()
+    identity.accept(decoded(cycles=cycles, discharge=discharge), 0.0)
+    assert link(identity) == "ok"
+    # Against a 60000 mark these genuine frames would be a sustained fall.
+    for _ in range(3):
+        assert identity.accept(decoded(), 0.0)
+        assert link(identity) == "ok"
+    identity.accept(decoded(cycles=99), 0.0)
+    identity.accept(decoded(cycles=99), 0.0)
+    assert link(identity) == "fingerprint_mismatch"
+
+
+def test_lone_deflated_pia_is_held_then_discarded() -> None:
+    identity = baseline()
+    assert identity.accept(decoded(cycles=12), 0.0) == []
+    assert link(identity) == "ok"
+    assert latest_cycles(identity) == 100
+    assert [r.fields["cycles"] for r in identity.accept(decoded(), 0.0)] == [100]
+    assert link(identity) == "ok"
+
+
+def test_pending_fall_holds_pib_pic_and_other_blocks_keep_it_pending() -> None:
+    identity = baseline()
+    held = identity.readings("PACK")
+    assert identity.accept(decoded(cycles=99), 0.0) == []
+    assert identity.accept(decoded("PIB"), 1.0) == []
+    assert identity.accept(decoded("PIC"), 1.0) == []
+    assert identity.readings("PACK") == held
+    assert identity.last_seen["PACK"] == 0.0
+    assert identity.accept(decoded(cycles=99), 1.0) == []
+    assert link(identity) == "fingerprint_mismatch"
+    assert identity.readings("PACK") == ()
+
+
+def test_discarded_fall_releases_pib_pic() -> None:
+    identity = baseline()
+    identity.accept(decoded(cycles=99), 0.0)
+    assert identity.accept(decoded(), 1.0)
+    assert [r.block for r in identity.accept(decoded("PIB"), 1.0)] == ["PIB"]
+
+
+def test_lower_rise_replaces_candidate_and_confirmed_rise_raises_the_mark() -> None:
+    identity = baseline()
+    identity.accept(decoded(cycles=105), 0.0)
+    identity.accept(decoded(cycles=102), 0.0)
+    identity.accept(decoded(cycles=102), 0.0)
+    # 101 is a rise against the old mark of 100, so latching proves the mark is now 102.
+    identity.accept(decoded(cycles=101), 0.0)
+    assert link(identity) == "ok"
+    identity.accept(decoded(cycles=101), 0.0)
+    assert link(identity) == "fingerprint_mismatch"
+
+
+def test_fall_while_rise_is_pending_becomes_a_pending_fall() -> None:
+    identity = baseline()
+    identity.accept(decoded(cycles=101), 0.0)
+    assert identity.accept(decoded(cycles=99), 0.0) == []
+    assert link(identity) == "ok"
+    identity.accept(decoded(cycles=99), 0.0)
+    assert link(identity) == "fingerprint_mismatch"
+
+
+@pytest.mark.asyncio
+async def test_deflated_outlier_never_reaches_stream_or_snapshot() -> None:
+    packs = [Pack(address=1, serial="PACK")]
+    transport, sink, clock = FakeTransport(), MemoryMQTT(), ManualClock()
+    task = asyncio.create_task(Bridge(transport, SeplosV3Decoder(), sink, packs, clock).run())
+    try:
+        await settle()
+        transport.chunks.put_nowait(full_set())
+        await settle()
+        transport.chunks.put_nowait(pia(12, 50) + block(4, bytes(52)) + block(1, bytes(18)))
+        await settle()
+        for _ in range(10):
+            clock.advance(1)
+            transport.chunks.put_nowait(full_set())
+            await settle()
+        assert payloads(sink, "bms_flux/PACK/link") == ["silent", "ok"]
+        snapshots = payloads(sink, "bms_flux/PACK/state")
+        assert len(snapshots) == 2
+        published = [p for t, p, _ in sink.messages if t.startswith("bms_flux/PACK/")]
+        assert not any(isinstance(p, dict) and p.get("cycles") == 12 for p in published)
+        streamed = payloads(sink, "bms_flux/PACK/stream")
+        assert [p["cycles"] for p in streamed if isinstance(p, dict) and p["block"] == "PIA"]
     finally:
         task.cancel()
         with pytest.raises(asyncio.CancelledError):

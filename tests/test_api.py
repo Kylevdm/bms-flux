@@ -94,7 +94,7 @@ async def test_packs_quarantines_all_blocks_after_fingerprint_mismatch(tmp_path:
         await settle()
         clock.advance(1)
         # Replacement PIB/PIC can arrive before its identifying PIA.
-        transport.chunks.put_nowait(full_set()[len(pia()) :] + pia(cycles=1))
+        transport.chunks.put_nowait(full_set()[len(pia()) :] + pia(cycles=1) + pia(cycles=1))
         await settle()
         packs = await (await client.get("/packs", headers=AUTH)).json()
         assert packs["PACK"] == {
@@ -102,6 +102,25 @@ async def test_packs_quarantines_all_blocks_after_fingerprint_mismatch(tmp_path:
             "last_seen": "1970-01-01T00:00:01.000Z",
             "readings": {},
         }
+
+
+@pytest.mark.asyncio
+async def test_packs_never_shows_a_lone_deflated_pia(tmp_path: Path) -> None:
+    async with running_api(tmp_path) as (client, transport, _, clock):
+        transport.chunks.put_nowait(full_set())
+        await settle()
+        clock.advance(1)
+        transport.chunks.put_nowait(pia(cycles=12))
+        await settle()
+        pending = await (await client.get("/packs", headers=AUTH)).json()
+        assert pending["PACK"]["link"] == "ok"
+        assert pending["PACK"]["readings"]["PIA"]["cycles"] == 100
+        transport.chunks.put_nowait(pia())
+        await settle()
+        packs = await (await client.get("/packs", headers=AUTH)).json()
+        assert packs["PACK"]["link"] == "ok"
+        assert packs["PACK"]["readings"]["PIA"]["cycles"] == 100
+        assert packs["PACK"]["last_seen"] == "1970-01-01T00:00:01.000Z"
 
 
 @pytest.mark.asyncio
@@ -122,7 +141,7 @@ async def test_websocket_matches_mqtt_bytes_and_filters(tmp_path: Path) -> None:
         for payload in expected[:2]:
             assert (await filtered.receive(timeout=1)).data == json.dumps(payload)
         # A regressed fingerprint must not reach either API or MQTT stream.
-        transport.chunks.put_nowait(pia(cycles=1))
+        transport.chunks.put_nowait(pia(cycles=1) + pia(cycles=1))
         await settle()
         packs = await (await client.get("/packs", headers=AUTH)).json()
         assert packs["PACK"]["link"] == "fingerprint_mismatch"
@@ -253,7 +272,7 @@ async def test_websocket_discards_queued_readings_after_identity_revocation(
     ):
         transport.chunks.put_nowait(full_set())
         await asyncio.wait_for(started.wait(), 1)
-        transport.chunks.put_nowait(pia(cycles=1))
+        transport.chunks.put_nowait(pia(cycles=1) + pia(cycles=1))
         await settle()
         release.set()
         # The send already in progress predates revocation; pending sends must be discarded.

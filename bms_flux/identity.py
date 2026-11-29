@@ -1,7 +1,16 @@
 """Attach owner-mapped pack serials and gate readings on fingerprint and freshness.
 
-Fingerprints are high-water counters within this process run. A fall in either
-counter latches fingerprint_mismatch until restart, even if later counters rise.
+Fingerprints are high-water counters within this process run, and a change takes
+effect only once two consecutive CRC-valid PIA frames for that serial agree, so a
+single corrupt frame that passes CRC can neither move the mark nor latch. Other
+blocks in between do not count. A serial's first PIA is its confirmed baseline.
+
+A rise in either counter is held as a candidate; the next PIA promotes it to the
+confirmed mark if it is not below the candidate, or replaces it otherwise. A PIA
+with either counter below the confirmed mark is a pending fall: it is not published,
+and the serial's PIB/PIC are held back meanwhile, because a real address swap may be
+supplying them. If the next PIA does not fall, the pending fall is discarded. If it
+also falls, fingerprint_mismatch latches until restart, even if later counters rise.
 The decisions do not define a reset or persistent baseline; restart establishes a
 new baseline, so the owner must verify the address-to-serial map before restarting.
 This guard detects counter regressions, not every possible address swap.
@@ -13,6 +22,11 @@ from bms_flux.readings import DecodedBlock, Reading
 from bms_flux.settings import Pack
 
 LinkState = Literal["ok", "silent", "fingerprint_mismatch"]
+Fingerprint = tuple[float, float]
+
+
+def _below(fingerprint: Fingerprint, mark: Fingerprint) -> bool:
+    return any(a < b for a, b in zip(fingerprint, mark, strict=True))
 
 
 class PackIdentity:
@@ -21,7 +35,9 @@ class PackIdentity:
         self.links: dict[str, LinkState] = {pack.serial: "silent" for pack in packs}
         self._silent_after_s = silent_after_s
         self._blocks: dict[str, dict[str, Reading]] = {pack.serial: {} for pack in packs}
-        self._fingerprints: dict[str, tuple[float, float]] = {}
+        self._confirmed: dict[str, Fingerprint] = {}
+        self._candidates: dict[str, Fingerprint] = {}
+        self._falling: set[str] = set()
         self.last_seen: dict[str, float | None] = {pack.serial: None for pack in packs}
 
     def readings(self, serial: str) -> tuple[Reading, ...]:
@@ -55,15 +71,10 @@ class PackIdentity:
             cycles = block.fields["cycles"]
             discharge = block.fields["lifetime_discharge"]
             assert isinstance(cycles, (int, float)) and isinstance(discharge, (int, float))
-            fingerprint = (float(cycles), float(discharge))
-            previous = self._fingerprints.get(serial)
-            if previous is not None and any(
-                a < b for a, b in zip(fingerprint, previous, strict=True)
-            ):
-                self.links[serial] = "fingerprint_mismatch"
-                self._blocks[serial].clear()
+            if not self._judge(serial, (float(cycles), float(discharge))):
                 return []
-            self._fingerprints[serial] = fingerprint
+        elif serial in self._falling:
+            return []
         reading = Reading(block.address, block.ts, block.block, block.fields, serial)
         blocks = self._blocks[serial]
         blocks[block.block] = reading
@@ -77,3 +88,25 @@ class PackIdentity:
             self.links[serial] = "ok"
             return [blocks[name] for name in ("PIA", "PIB", "PIC")]
         return []
+
+    def _judge(self, serial: str, fingerprint: Fingerprint) -> bool:
+        """Update the fingerprint guard for one PIA; return whether to accept it."""
+        confirmed = self._confirmed.get(serial)
+        if confirmed is None:
+            self._confirmed[serial] = fingerprint
+            return True
+        candidate = self._candidates.pop(serial, None)
+        falling = serial in self._falling
+        self._falling.discard(serial)
+        if _below(fingerprint, confirmed):
+            if falling:
+                self.links[serial] = "fingerprint_mismatch"
+                self._blocks[serial].clear()
+            else:
+                self._falling.add(serial)
+            return False
+        if candidate is not None and not _below(fingerprint, candidate):
+            confirmed = self._confirmed[serial] = candidate
+        if fingerprint != confirmed:
+            self._candidates[serial] = fingerprint
+        return True
