@@ -1,0 +1,45 @@
+# Recorded copies of bms_ble's per-pack arrays, for tools/parity.py.
+#
+# bms_ble marks every sensor attribute unrecorded (_unrecorded_attributes =
+# MATCH_ALL), so HA history never holds the arrays the parity check compares.
+# These template sensors copy each array into an attribute HA does record.
+# Append this item to the `template:` list in configuration.yaml, then reload
+# template entities. Each copies one bms_ble entity, so an update is never
+# recorded half-applied. The parity window starts once these are recording.
+- sensor:
+    - name: "bms_ble parity pack voltage"
+      unique_id: bms_ble_parity_pack_voltage
+      state: "{{ states('sensor.sp112b2410100228_voltage') }}"
+      availability: "{{ has_value('sensor.sp112b2410100228_voltage') }}"
+      attributes:
+        pack_voltage: "{{ state_attr('sensor.sp112b2410100228_voltage', 'pack_voltage') }}"
+    - name: "bms_ble parity pack current"
+      unique_id: bms_ble_parity_pack_current
+      state: "{{ states('sensor.sp112b2410100228_current') }}"
+      availability: "{{ has_value('sensor.sp112b2410100228_current') }}"
+      attributes:
+        pack_current: "{{ state_attr('sensor.sp112b2410100228_current', 'pack_current') }}"
+    - name: "bms_ble parity pack battery level"
+      unique_id: bms_ble_parity_pack_battery_level
+      state: "{{ states('sensor.sp112b2410100228_battery') }}"
+      availability: "{{ has_value('sensor.sp112b2410100228_battery') }}"
+      attributes:
+        pack_battery_level: "{{ state_attr('sensor.sp112b2410100228_battery', 'pack_battery_level') }}"
+    - name: "bms_ble parity pack cycles"
+      unique_id: bms_ble_parity_pack_cycles
+      state: "{{ states('sensor.sp112b2410100228_cycles') }}"
+      availability: "{{ has_value('sensor.sp112b2410100228_cycles') }}"
+      attributes:
+        pack_cycles: "{{ state_attr('sensor.sp112b2410100228_cycles', 'pack_cycles') }}"
+    - name: "bms_ble parity cell voltages"
+      unique_id: bms_ble_parity_cell_voltages
+      state: "{{ states('sensor.sp112b2410100228_delta_cell_voltage') }}"
+      availability: "{{ has_value('sensor.sp112b2410100228_delta_cell_voltage') }}"
+      attributes:
+        cell_voltages: "{{ state_attr('sensor.sp112b2410100228_delta_cell_voltage', 'cell_voltages') }}"
+    - name: "bms_ble parity temperature sensors"
+      unique_id: bms_ble_parity_temperature_sensors
+      state: "{{ states('sensor.sp112b2410100228_temperature') }}"
+      availability: "{{ has_value('sensor.sp112b2410100228_temperature') }}"
+      attributes:
+        temperature_sensors: "{{ state_attr('sensor.sp112b2410100228_temperature', 'temperature_sensors') }}"
