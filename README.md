@@ -113,4 +113,6 @@ under `probe/` is excluded from Ruff; production code and tests are checked in
 CI on Python 3.11 and 3.12.
 
 The 7-day parity check against bms_ble runs with `tools/parity.py`; see its
-module docstring.
+module docstring. bms_ble doesn't record its per-pack arrays, so add the template
+sensors in `tools/bms_ble_parity.yaml` to Home Assistant first; the 7-day window
+starts once they are recording.
