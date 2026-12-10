@@ -1,6 +1,7 @@
 """The parity check turns recorded HA history into a report and a verdict."""
 
 import io
+import json
 import urllib.request
 from datetime import UTC, datetime
 from typing import Any
@@ -13,6 +14,7 @@ MASTER = "SP112B2410100228"
 OTHER = "SP18B2311040070"
 START = 1_764_000_000.0
 INTERVAL = 30.0
+BLE_COPY = "sensor.bms_ble_parity_cell_voltages"
 
 
 def iso(timestamp: float) -> str:
@@ -59,12 +61,7 @@ class History:
         *,
         state: float | str = 0.001,
     ) -> None:
-        self.add(
-            "sensor.sp112b2410100228_delta_cell_voltage",
-            timestamp,
-            state,
-            **arrays,
-        )
+        self.add(BLE_COPY, timestamp, state, **arrays)
 
     def as_ha_response(self) -> list[list[dict[str, Any]]]:
         return list(self.entities.values())
@@ -177,7 +174,7 @@ def test_matching_history_passes_and_confirms_array_layout() -> None:
 
 def test_bad_field_fails_and_names_its_worst_pairs() -> None:
     history, start, end = build()
-    for point in history.entities["sensor.sp112b2410100228_delta_cell_voltage"]:
+    for point in history.entities[BLE_COPY]:
         attributes = point["attributes"]
         attributes["cell_voltages"][0] += 0.020
     report = analyze(history, start, end)
@@ -229,7 +226,7 @@ def test_alignment_drops_stale_snapshots_and_unavailable_bms_ble() -> None:
 
 def test_swapped_pack_arrays_fail_the_order_confirmation() -> None:
     history, start, end = build()
-    for point in history.entities["sensor.sp112b2410100228_delta_cell_voltage"]:
+    for point in history.entities[BLE_COPY]:
         attributes = point["attributes"]
         for name in (
             "pack_voltage",
@@ -259,7 +256,7 @@ def test_ambiguous_pack_order_fails_loudly() -> None:
         other["cycles"] = master["cycles"]
         other["voltage"] = master["voltage"]
         history.flux_pack(OTHER, START + index * INTERVAL - 2, other)
-        point = history.entities["sensor.sp112b2410100228_delta_cell_voltage"][index]
+        point = history.entities[BLE_COPY][index]
         point["attributes"]["pack_cycles"] = [master["cycles"], master["cycles"]]
         point["attributes"]["pack_voltage"] = [master["voltage"], master["voltage"]]
     report = analyze(history, start, end)
@@ -271,7 +268,7 @@ def test_ambiguous_pack_order_fails_loudly() -> None:
 
 def test_swapped_temperature_layout_fails_confirmation() -> None:
     history, start, end = build()
-    for point in history.entities["sensor.sp112b2410100228_delta_cell_voltage"]:
+    for point in history.entities[BLE_COPY]:
         temperatures = point["attributes"]["temperature_sensors"]
         temperatures[4], temperatures[5] = temperatures[5], temperatures[4]
     report = analyze(history, start, end)
@@ -364,7 +361,7 @@ def test_bms_flux_gap_while_bms_ble_continues_fails_stability() -> None:
 
 def test_bank_current_failure_is_reported() -> None:
     history, start, end = build()
-    for point in history.entities["sensor.sp112b2410100228_delta_cell_voltage"]:
+    for point in history.entities[BLE_COPY]:
         point["attributes"]["pack_current"] = [-2.0, -3.0]
     report = analyze(history, start, end)
 
@@ -444,6 +441,59 @@ def test_minimal_response_records_keep_the_enclosing_entity() -> None:
 
     assert not report.stability_passed
     assert "fingerprint_mismatch" in report.to_markdown()
+
+
+def test_median_exactly_half_the_tolerance_passes_despite_float_error() -> None:
+    history, start, end = build()
+    for point in history.entities[BLE_COPY]:
+        temperatures = point["attributes"]["temperature_sensors"]
+        temperatures[2] = 21.0
+    for point in history.entities["sensor.bms_flux_sp112b2410100228_cell_3_temperature"]:
+        point["state"] = "21.1"
+
+    report = analyze(history, start, end)
+
+    assert report.decode_passed, report.to_markdown()
+
+
+def test_arrays_on_bms_ble_own_entities_are_not_read() -> None:
+    history, start, end = build()
+    own_entity = "sensor.sp112b2410100228_delta_cell_voltage"
+    history.entities[own_entity] = [
+        {**point, "entity_id": own_entity} for point in history.entities.pop(BLE_COPY)
+    ]
+
+    report = analyze(history, start, end)
+
+    assert not report.decode_passed
+    assert "bms_ble_parity.yaml" in report.to_markdown()
+
+
+def test_main_reads_the_recorded_copies_with_attribute_only_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    states = [
+        {"entity_id": "sensor.bms_flux_sp112b2410100228_voltage"},
+        {"entity_id": "sensor.sp112b2410100228_delta_cell_voltage"},
+        {"entity_id": BLE_COPY},
+    ]
+    urls: list[str] = []
+
+    def fake_urlopen(request: urllib.request.Request, **kwargs: object) -> io.BytesIO:
+        urls.append(request.full_url)
+        if request.full_url.endswith("/api/states"):
+            return io.BytesIO(json.dumps(states).encode())
+        return io.BytesIO(b"[]")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setenv("HA_URL", "http://ha.test")
+    monkeypatch.setenv("HA_TOKEN", "secret-token-value")
+    parity.main(["--start", "2026-11-24T00:00:00Z", "--output", "-"])
+
+    copy_queries = [url for url in urls if "bms_ble_parity" in url]
+    assert len(copy_queries) == 1
+    assert "significant_changes_only=0" in copy_queries[0]
+    assert not any("sp112b2410100228_delta" in url for url in urls)
 
 
 def test_token_with_surrounding_whitespace_is_stripped_and_used(

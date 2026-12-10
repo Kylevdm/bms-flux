@@ -10,6 +10,11 @@ This module is a repo tool, not part of the shipped package::
         python tools/parity.py --start 2026-11-24T00:00:00Z \
         --purge-keep-days 10 --output parity.md
 
+bms_ble marks its attributes unrecorded, so its per-pack arrays are read from
+the template sensors in ``tools/bms_ble_parity.yaml`` (``sensor.bms_ble_parity_*``),
+which copy each array into an attribute HA does record. The window can only
+start once those sensors are recording.
+
 Pass ``--packs`` in ascending bus-address order to confirm the array order
 explicitly; without it the master pack must still be array slot 0.
 
@@ -34,6 +39,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 BMS_BLE_MASTER_SERIAL = "SP112B2410100228"
+BLE_COPY_PREFIX = "sensor.bms_ble_parity_"
 PARITY_DAYS = 7
 PARITY_WINDOW_S = PARITY_DAYS * 24 * 60 * 60
 
@@ -186,7 +192,7 @@ class Comparison:
             return False
         return (
             self.ratio >= self.required_ratio
-            and abs(self.median_signed_diff) <= self.median_limit / 2
+            and abs(self.median_signed_diff) <= self.median_limit / 2 + 1e-9
         )
 
 
@@ -414,7 +420,7 @@ def analyze(
     points = {entity_id: records for entity_id, records in points.items() if records}
 
     packs, _links, bank_current, entity_errors = _flux_packs(points)
-    observations, observation_errors = _ble_observations(points, bms_ble_master)
+    observations, observation_errors = _ble_observations(points)
     observations = [
         observation for observation in observations if start_ts <= observation.ts <= end_ts
     ]
@@ -645,14 +651,13 @@ def _flux_packs(
 
 
 def _ble_observations(
-    points: Mapping[str, list[Point]], master: str
+    points: Mapping[str, list[Point]],
 ) -> tuple[list[BleObservation], list[str]]:
-    prefix = f"sensor.{master.lower()}_"
     attribute_points: dict[str, list[Point]] = {name: [] for name in BLE_ATTRIBUTES}
     entity_states: dict[str, Series] = {}
     relevant_entities: set[str] = set()
     for entity_id, records in points.items():
-        if not entity_id.startswith(prefix):
+        if not entity_id.startswith(BLE_COPY_PREFIX):
             continue
         entity_states[entity_id] = Series(list(records))
         for point in records:
@@ -667,7 +672,10 @@ def _ble_observations(
     errors: list[str] = []
     missing = [name for name in BLE_ATTRIBUTES if not attribute_points[name]]
     if missing:
-        errors.append(f"bms_ble history is missing attributes: {', '.join(missing)}")
+        errors.append(
+            f"bms_ble history is missing attributes: {', '.join(missing)}; "
+            "are the tools/bms_ble_parity.yaml template sensors recording?"
+        )
         return [], errors
     attribute_series = {name: Series(points) for name, points in attribute_points.items()}
 
@@ -1109,6 +1117,10 @@ def fetch_history(
         if minimal:
             query["minimal_response"] = "1"
             query["no_attributes"] = "1"
+        else:
+            # An array can change while its sensor's state does not; HA's default
+            # significant-changes filter would drop those attribute-only rows.
+            query["significant_changes_only"] = "0"
         url = (
             f"{base_url.rstrip('/')}/api/history/period/"
             f"{urllib.parse.quote(_iso(start), safe='')}?"
@@ -1188,8 +1200,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         entities = discover_entities(url, token)
         flux_entities = [entity for entity in entities if entity.startswith("sensor.bms_flux_")]
-        ble_prefix = f"sensor.{args.bms_ble_serial.lower()}_"
-        ble_entities = [entity for entity in entities if entity.startswith(ble_prefix)]
+        ble_entities = [entity for entity in entities if entity.startswith(BLE_COPY_PREFIX)]
         history: list[list[dict[str, Any]]] = []
         if flux_entities:
             history.extend(fetch_history(url, token, flux_entities, start, end, minimal=True))
