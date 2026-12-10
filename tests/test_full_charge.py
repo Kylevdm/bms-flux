@@ -23,14 +23,6 @@ from tests.helpers import (
 
 
 class PlaybackTransport(FakeTransport):
-    def __init__(self) -> None:
-        super().__init__()
-        self.ready = asyncio.Event()
-
-    async def read(self) -> bytes:
-        self.ready.set()
-        return await super().read()
-
     async def play(self, data: bytes) -> None:
         self.ready.clear()
         self.chunks.put_nowait(data)

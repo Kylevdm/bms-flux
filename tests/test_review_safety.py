@@ -65,7 +65,9 @@ async def test_mismatched_findings_are_unavailable_and_not_republished(tmp_path:
     )
     task = asyncio.create_task(bridge.run())
     try:
-        await settle()
+        # Findings load in a worker thread before the bridge starts reading.
+        async with asyncio.timeout(2):
+            await transport.ready.wait()
         transport.chunks.put_nowait(full_set())
         await settle()
         assert ("bms_flux/PACK/finding_availability", "online", True) in sink.messages

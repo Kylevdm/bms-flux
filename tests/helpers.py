@@ -36,8 +36,12 @@ class FakeTransport:
 
     def __init__(self) -> None:
         self.chunks: asyncio.Queue[bytes] = asyncio.Queue()
+        # Set once the bridge is waiting on the bus, i.e. after any startup work
+        # in worker threads that settle() alone cannot wait for.
+        self.ready = asyncio.Event()
 
     async def read(self) -> bytes:
+        self.ready.set()
         return await self.chunks.get()
 
 
