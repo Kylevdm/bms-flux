@@ -87,7 +87,8 @@ async def test_bank_discovery_and_complete_capacity_weighted_snapshot(tmp_path: 
         assert values(sink, "bms_flux/bank/availability")[-1] == "online"
         # A fingerprint mismatch also invalidates the whole bank, not just one pack.
         registers = [5200, 100, 20000, 28000, 49, 700, 980, 99] + [0] * 10
-        transport.chunks.put_nowait(block(4, struct.pack(">18H", *registers)))
+        falling = block(4, struct.pack(">18H", *registers))
+        transport.chunks.put_nowait(falling + falling)
         await settle()
         assert values(sink, "bms_flux/bank/availability")[-1] == "offline"
         assert await asyncio.to_thread(lambda: list(tmp_path.iterdir())) == []
