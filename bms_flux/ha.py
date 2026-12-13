@@ -83,6 +83,9 @@ class SnapshotPublisher:
                     component["enabled_by_default"] = False
                 if name == "lifetime_discharge":
                     component["state_class"] = "total_increasing"
+                if name == "reported_soc":
+                    # Record every report, so an unchanged SoC still shows it is fresh.
+                    component["force_update"] = True
                 if unit == "V" and name != "voltage":
                     component["suggested_display_precision"] = 3
             for name in [
