@@ -15,7 +15,7 @@ One Seplos battery with its own BMS and serial number. A bank holds several pack
 _Avoid_: Battery, BMS, module
 
 **Pack serial**:
-The serial number a pack's BMS reports (e.g. `SP18B2311040070`). It is the pack's identity; bus addresses are not.
+The serial number a pack's BMS reports (e.g. `SP10A0000000002`). It is the pack's identity; bus addresses are not.
 _Avoid_: Pack ID, device ID
 
 **Pack label**:

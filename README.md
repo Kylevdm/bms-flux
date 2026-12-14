@@ -46,9 +46,9 @@ Install the package with Python 3.11 or newer, then name a YAML settings file
 bus: /dev/serial/by-id/usb-1a86_USB_Serial-if00-port0
 packs:
   - address: 1
-    serial: SP112B2410100228
+    serial: SP100A0000000001
   - address: 2
-    serial: SP18B2311040070
+    serial: SP10A0000000002
 mqtt:
   host: localhost
   port: 1883
