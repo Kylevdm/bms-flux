@@ -23,7 +23,7 @@ from tests.helpers import (
 
 @pytest.mark.asyncio
 async def test_pia_becomes_retained_discovery_and_ten_second_snapshot() -> None:
-    packs = [Pack(address=1, serial="SP112B2410100228")]
+    packs = [Pack(address=1, serial="SP100A0000000001")]
     transport, sink, clock = FakeTransport(), MemoryMQTT(), ManualClock()
     bridge = Bridge(transport, SeplosV3Decoder(), sink, packs, clock, silent_after_s=120)
     task = asyncio.create_task(bridge.run())
@@ -39,7 +39,7 @@ async def test_pia_becomes_retained_discovery_and_ten_second_snapshot() -> None:
         await settle()
         snapshots = pack_snapshots(sink)
         assert len(snapshots) == 1
-        assert snapshots[0][0] == "bms_flux/SP112B2410100228/state"
+        assert snapshots[0][0] == "bms_flux/SP100A0000000001/state"
         assert snapshots[0][2] is False
         assert (
             snapshots[0][1].items()
@@ -55,14 +55,14 @@ async def test_pia_becomes_retained_discovery_and_ten_second_snapshot() -> None:
             }.items()
         )
         topic, discovery, retained = sink.messages[0]
-        assert topic == "homeassistant/device/bms_flux_SP112B2410100228/config"
+        assert topic == "homeassistant/device/bms_flux_SP100A0000000001/config"
         assert retained
         assert discovery["device"] == {
-            "identifiers": ["bms_flux_SP112B2410100228"],
-            "name": "SP112B2410100228",
+            "identifiers": ["bms_flux_SP100A0000000001"],
+            "name": "SP100A0000000001",
             "manufacturer": "Seplos",
             "model": "V3",
-            "serial_number": "SP112B2410100228",
+            "serial_number": "SP100A0000000001",
             "via_device": "bms_flux_bridge",
         }
         components = discovery["components"]
@@ -70,8 +70,8 @@ async def test_pia_becomes_retained_discovery_and_ten_second_snapshot() -> None:
         assert set(components) >= {"voltage", "current", "reported_soc"}
         for name in ("voltage", "current", "reported_soc"):
             component = components[name]
-            assert component["unique_id"] == f"bms_flux_SP112B2410100228_{name}"
-            assert component["default_entity_id"] == f"sensor.bms_flux_sp112b2410100228_{name}"
+            assert component["unique_id"] == f"bms_flux_SP100A0000000001_{name}"
+            assert component["default_entity_id"] == f"sensor.bms_flux_sp100a0000000001_{name}"
             assert component["value_template"] == "{{ value_json." + name + " }}"
         assert components["reported_soc"]["force_update"] is True
         assert all(
@@ -141,7 +141,7 @@ async def test_configured_snapshot_interval_and_urgent_timer_restart(tmp_path: P
 
 @pytest.mark.asyncio
 async def test_bad_crc_and_incomplete_junk_resync_without_publishing_unmapped_packs() -> None:
-    packs = [Pack(address=1, serial="SP112B2410100228")]
+    packs = [Pack(address=1, serial="SP100A0000000001")]
     transport, sink, clock = FakeTransport(), MemoryMQTT(), ManualClock()
     task = asyncio.create_task(
         Bridge(transport, SeplosV3Decoder(), sink, packs, clock, silent_after_s=120).run()
@@ -168,7 +168,7 @@ async def test_bad_crc_and_incomplete_junk_resync_without_publishing_unmapped_pa
         snapshots = pack_snapshots(sink)
         assert len(snapshots) == 1
         assert snapshots[0][1]["current"] == 4.25
-        assert all("SP18B2311040070" not in topic for topic, _, _ in sink.messages)
+        assert all("SP10A0000000002" not in topic for topic, _, _ in sink.messages)
         clock.advance(10)
         await settle()
         assert len(pack_snapshots(sink)) == 2
@@ -181,8 +181,8 @@ async def test_bad_crc_and_incomplete_junk_resync_without_publishing_unmapped_pa
 @pytest.mark.asyncio
 async def test_raw_probe_chunks_publish_both_packs_with_probe_values() -> None:
     packs = [
-        Pack(address=1, serial="SP112B2410100228"),
-        Pack(address=2, serial="SP18B2311040070"),
+        Pack(address=1, serial="SP100A0000000001"),
+        Pack(address=2, serial="SP10A0000000002"),
     ]
     transport, sink, clock = FakeTransport(), MemoryMQTT(), ManualClock()
     task = asyncio.create_task(

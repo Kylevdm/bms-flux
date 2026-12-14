@@ -314,13 +314,13 @@ def test_yaml_settings_from_named_file(tmp_path: Path, monkeypatch: pytest.Monke
     config = tmp_path / "settings.yaml"
     config.write_text(
         "bus: /dev/serial/by-id/example\n"
-        "packs:\n  - address: 1\n    serial: SP112B2410100228\n"
+        "packs:\n  - address: 1\n    serial: SP100A0000000001\n"
         "mqtt:\n  host: localhost\n  password: test-only-password\n"
     )
     monkeypatch.setenv("BMS_FLUX_CONFIG", str(config))
     settings = load_settings()
     assert settings.bus == "/dev/serial/by-id/example"
-    assert settings.packs[0].serial == "SP112B2410100228"
+    assert settings.packs[0].serial == "SP100A0000000001"
     assert settings.mqtt.port == 1883
     assert "test-only-password" not in repr(settings)
 

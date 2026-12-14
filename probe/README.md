@@ -12,8 +12,8 @@ Captured on the dev machine through the CH340 adapter (`/dev/serial/by-id/usb-1a
 
   | Bus address | Pack serial | Cycles | SoH | SoC at capture |
   |---|---|---|---|---|
-  | `0x01` (master) | `SP112B2410100228` | 177 | 98.2% | 31.3% |
-  | `0x02` | `SP18B2311040070` | 535 | 94.6% | 38.2% |
+  | `0x01` (master) | `SP100A0000000001` | 177 | 98.2% | 31.3% |
+  | `0x02` | `SP10A0000000002` | 535 | 94.6% | 38.2% |
 
   Both packs were at 51.77–51.78 V, discharging at −12.6 A and −10.6 A.
 

@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-BMS_BLE_MASTER_SERIAL = "SP112B2410100228"
+BMS_BLE_MASTER_SERIAL = "SP100A0000000001"
 BLE_COPY_PREFIX = "sensor.bms_ble_parity_"
 PARITY_DAYS = 7
 PARITY_WINDOW_S = PARITY_DAYS * 24 * 60 * 60

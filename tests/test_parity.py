@@ -10,8 +10,8 @@ import pytest
 
 from tools import parity
 
-MASTER = "SP112B2410100228"
-OTHER = "SP18B2311040070"
+MASTER = "SP100A0000000001"
+OTHER = "SP10A0000000002"
 START = 1_764_000_000.0
 INTERVAL = 30.0
 BLE_COPY = "sensor.bms_ble_parity_cell_voltages"
@@ -166,7 +166,7 @@ def test_matching_history_passes_and_confirms_array_layout() -> None:
     assert "Pack order" in markdown
     assert "slot 0" in markdown
     assert "cells 1-4, ambient, MOSFET" in markdown
-    assert "SP112B2410100228" in markdown
+    assert "SP100A0000000001" in markdown
     assert "voltage" in markdown
     assert "bank_current" in markdown
     assert "purge_keep_days" not in markdown
@@ -183,7 +183,7 @@ def test_bad_field_fails_and_names_its_worst_pairs() -> None:
     assert not report.decode_passed
     failing = [comparison for comparison in report.comparisons if not comparison.passed]
     assert [comparison.field for comparison in failing] == ["cell_1_voltage"]
-    assert "SP112B2410100228/cell_1_voltage" in markdown
+    assert "SP100A0000000001/cell_1_voltage" in markdown
     assert "Worst pairs" in markdown
     assert "FAIL" in markdown
 
@@ -448,7 +448,7 @@ def test_median_exactly_half_the_tolerance_passes_despite_float_error() -> None:
     for point in history.entities[BLE_COPY]:
         temperatures = point["attributes"]["temperature_sensors"]
         temperatures[2] = 21.0
-    for point in history.entities["sensor.bms_flux_sp112b2410100228_cell_3_temperature"]:
+    for point in history.entities["sensor.bms_flux_sp100a0000000001_cell_3_temperature"]:
         point["state"] = "21.1"
 
     report = analyze(history, start, end)
@@ -458,7 +458,7 @@ def test_median_exactly_half_the_tolerance_passes_despite_float_error() -> None:
 
 def test_arrays_on_bms_ble_own_entities_are_not_read() -> None:
     history, start, end = build()
-    own_entity = "sensor.sp112b2410100228_delta_cell_voltage"
+    own_entity = "sensor.sp100a0000000001_delta_cell_voltage"
     history.entities[own_entity] = [
         {**point, "entity_id": own_entity} for point in history.entities.pop(BLE_COPY)
     ]
@@ -473,8 +473,8 @@ def test_main_reads_the_recorded_copies_with_attribute_only_changes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     states = [
-        {"entity_id": "sensor.bms_flux_sp112b2410100228_voltage"},
-        {"entity_id": "sensor.sp112b2410100228_delta_cell_voltage"},
+        {"entity_id": "sensor.bms_flux_sp100a0000000001_voltage"},
+        {"entity_id": "sensor.sp100a0000000001_delta_cell_voltage"},
         {"entity_id": BLE_COPY},
     ]
     urls: list[str] = []
@@ -493,7 +493,7 @@ def test_main_reads_the_recorded_copies_with_attribute_only_changes(
     copy_queries = [url for url in urls if "bms_ble_parity" in url]
     assert len(copy_queries) == 1
     assert "significant_changes_only=0" in copy_queries[0]
-    assert not any("sp112b2410100228_delta" in url for url in urls)
+    assert not any("sp100a0000000001_delta" in url for url in urls)
 
 
 def test_token_with_surrounding_whitespace_is_stripped_and_used(
