@@ -73,6 +73,12 @@ async def test_pia_becomes_retained_discovery_and_ten_second_snapshot() -> None:
             assert component["unique_id"] == f"bms_flux_SP112B2410100228_{name}"
             assert component["default_entity_id"] == f"sensor.bms_flux_sp112b2410100228_{name}"
             assert component["value_template"] == "{{ value_json." + name + " }}"
+        assert components["reported_soc"]["force_update"] is True
+        assert all(
+            "force_update" not in component
+            for name, component in components.items()
+            if name != "reported_soc"
+        )
     finally:
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
