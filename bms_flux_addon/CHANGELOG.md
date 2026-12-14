@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- The Reported SoC sensor now sets `force_update`, so Home Assistant records every report even when the value is unchanged. ha-spark 0.51.0 judges a pack's freshness from that report time; without it a resting pack looks stale.
+
 ## 0.1.2
 
 - Alarm and Protection now list their active flags as attributes, and a new Warnings sensor per pack names them in one line (protections first, per-cell flags folded by kind), or `none`.
