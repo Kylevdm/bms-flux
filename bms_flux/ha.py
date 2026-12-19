@@ -11,6 +11,12 @@ from bms_flux.protocol.seplos_v3 import SYSTEM_STATES
 from bms_flux.readings import FieldValue, ReadingStream
 from bms_flux.settings import Pack
 
+# Consumers judge these by report time, so an unchanged value must still show it is fresh.
+# Kept short: Home Assistant's recorder stores a row for every report.
+FORCE_UPDATE_SENSORS = frozenset(
+    {"reported_soc", "current", "max_cell_voltage", "min_cell_voltage"}
+)
+
 
 class SnapshotPublisher:
     def __init__(
@@ -83,8 +89,7 @@ class SnapshotPublisher:
                     component["enabled_by_default"] = False
                 if name == "lifetime_discharge":
                     component["state_class"] = "total_increasing"
-                if name == "reported_soc":
-                    # Record every report, so an unchanged SoC still shows it is fresh.
+                if name in FORCE_UPDATE_SENSORS:
                     component["force_update"] = True
                 if unit == "V" and name != "voltage":
                     component["suggested_display_precision"] = 3
