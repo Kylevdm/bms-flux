@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- The current and the maximum and minimum cell voltage sensors now set `force_update`, as Reported SoC does. Home Assistant records every report even when the value is unchanged, so an automation that checks `last_reported` no longer sees a steadily charging pack as stale.
+
 ## 0.1.3
 
 - The Reported SoC sensor now sets `force_update`, so Home Assistant records every report even when the value is unchanged. ha-spark 0.51.0 judges a pack's freshness from that report time; without it a resting pack looks stale.
