@@ -34,8 +34,7 @@ DISCOVERY_PREFIX = "homeassistant"
 RECONNECT_BACKOFF_MIN_S = 1
 RECONNECT_BACKOFF_MAX_S = 30
 IDLE_REOPEN_S = 30
-BUS_HEALTH_PROBLEM_RATIO = 0.05
-BUS_HEALTH_CLEAR_RATIO = 0.01
+BUS_HEALTH_GAP_S = 5
 BUS_HEALTH_WINDOW_S = 60
 
 _options_path: ContextVar[Path] = ContextVar("options_path", default=Path("/data/options.json"))

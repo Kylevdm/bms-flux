@@ -285,6 +285,9 @@ class Bridge:
                                         )
                                 block = self._decoder.decode(frame.data, self._clock.now())
                                 if block is not None:
+                                    self._bank.record_arrival(
+                                        block.address, block.block, self._clock.now()
+                                    )
                                     if (
                                         block.address not in self._identity.serials
                                         and block.address not in self._unmapped
@@ -301,6 +304,9 @@ class Bridge:
                                             queue.offer(reading)
                                     await self._contain(self._publisher.sync_links, restart=False)
                                     await self._contain(self._bank.sync, restart=False)
+                    # Arrivals recorded while decoding only reach bus health
+                    # after this call; publishing itself stays flip-gated.
+                    await self._contain(self._bank.publish_health, restart=False)
             finally:
                 for task in running:
                     task.cancel()
