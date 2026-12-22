@@ -24,7 +24,8 @@ opened exclusively.
   SoC spread), bus health (`bus` enum, `bus_problem`, CRC error count,
   unmapped addresses). `bus_problem` means readings are being missed: no
   valid frame for 60 s, or a configured pack's PIA, PIB or PIC block silent
-  for over 5 s. A rising CRC error count alone is not a fault: it also counts
+  for over 5 s. It stays on until 60 s after
+  the gap closes. A rising CRC error count alone is not a fault: it also counts
   guesses inside idle-line noise between frames, which loses no readings.
   Snapshots publish every 10 s and immediately when an
   alarm, protection or FET state changes.

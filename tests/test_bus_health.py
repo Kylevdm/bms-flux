@@ -107,7 +107,7 @@ def test_between_frame_noise_costs_crc_errors_but_never_frames() -> None:
 
 
 @pytest.mark.asyncio
-async def test_bus_health_crc_hysteresis_window_and_pack_isolation() -> None:
+async def test_bus_health_crc_count_window_and_pack_isolation() -> None:
     transport, sink, clock = FakeTransport(), MemoryMQTT(), ManualClock()
     task = asyncio.create_task(
         Bridge(transport, SeplosV3Decoder(), sink, [Pack(address=1, serial="A")], clock).run()
@@ -139,13 +139,10 @@ async def test_bus_health_crc_hysteresis_window_and_pack_isolation() -> None:
             transport.chunks.put_nowait(full_set())
             clock.advance(1)
             await settle_deep()
-        unhealthy = values(sink, "bms_flux/bus/state")[-1]
-        assert unhealthy["crc_errors"] == 16
-        assert unhealthy["bus_problem"] is False
+        noisy = values(sink, "bms_flux/bus/state")[-1]
+        assert noisy["crc_errors"] == 16
+        assert noisy["bus_problem"] is False
         assert values(sink, "bms_flux/A/link") == ["silent", "ok"]
-        transport.chunks.put_nowait(full_set() * 400)
-        await settle_deep()
-        assert values(sink, "bms_flux/bus/state")[-1]["bus_problem"] is False
         clock.advance(60)
         await settle_deep()
         idle = values(sink, "bms_flux/bus/state")[-1]
@@ -321,10 +318,12 @@ async def test_unconfigured_address_frames_change_nothing() -> None:
         await settle()
         assert values(sink, "bms_flux/unmapped_addresses")[-1]["unmapped_addresses"] == [9]
         assert values(sink, "bms_flux/bus/state")[-1]["bus_problem"] is False
-        for _ in range(3):
-            transport.chunks.put_nowait(full_set() + full_set(9))
+        for _ in range(8):
+            transport.chunks.put_nowait(full_set())
             clock.advance(1)
             await settle()
+        transport.chunks.put_nowait(full_set() + full_set(9))
+        await settle()
         assert values(sink, "bms_flux/bus/state")[-1]["bus_problem"] is False
     finally:
         task.cancel()
@@ -345,7 +344,7 @@ async def test_fingerprint_mismatch_alone_is_not_a_bus_problem() -> None:
         assert values(sink, "bms_flux/bus/state")[-1]["bus_problem"] is False
         # The pack keeps answering, but its counters fall and the identity
         # guard latches a mismatch: the readings are still arriving.
-        for _ in range(3):
+        for _ in range(8):
             transport.chunks.put_nowait(pia(99) + block(4, bytes(52)) + block(1, bytes(18)))
             clock.advance(1)
             await settle()
@@ -380,6 +379,77 @@ async def test_corruption_destroying_one_packs_frames_turns_bus_problem_on() -> 
         assert health["bus_problem"] is True
         assert values(sink, "bms_flux/A/link")[-1] == "silent"
         assert values(sink, "bms_flux/B/link")[-1] == "ok"
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+
+# One pack-1 frame per block; pack 2 always answers in full.
+PACK_1 = {"PIA": pia(), "PIB": block(4, bytes(52)), "PIC": block(1, bytes(18))}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("missing", ["PIA", "PIB", "PIC"])
+async def test_any_single_block_turns_bus_problem_on_just_past_five_seconds(missing: str) -> None:
+    packs = [Pack(address=1, serial="A"), Pack(address=2, serial="B")]
+    transport, sink, clock = FakeTransport(), MemoryMQTT(), ManualClock()
+    task = asyncio.create_task(Bridge(transport, SeplosV3Decoder(), sink, packs, clock).run())
+    rest = b"".join(data for name, data in PACK_1.items() if name != missing) + full_set(2)
+    try:
+        await settle()
+        transport.chunks.put_nowait(full_set() + full_set(2))
+        await settle()
+        for _ in range(5):
+            clock.advance(1)
+            transport.chunks.put_nowait(rest)
+            await settle()
+        assert values(sink, "bms_flux/bus/state")[-1]["bus_problem"] is False  # exactly 5 s
+        clock.advance(0.5)
+        transport.chunks.put_nowait(rest)
+        await settle()
+        assert values(sink, "bms_flux/bus/state")[-1]["bus_problem"] is True  # 5.5 s
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+
+@pytest.mark.asyncio
+async def test_reopened_transport_does_not_hide_an_open_gap() -> None:
+    packs = [Pack(address=1, serial="A"), Pack(address=2, serial="B")]
+    transport, sink, clock = FakeTransport(), MemoryMQTT(), ManualClock()
+    task = asyncio.create_task(Bridge(transport, SeplosV3Decoder(), sink, packs, clock).run())
+    try:
+        await settle()
+        transport.chunks.put_nowait(full_set() + full_set(2))
+        await settle()
+        for second in range(6):
+            if second == 3:
+                transport.generation += 1
+            clock.advance(1)
+            transport.chunks.put_nowait(full_set())
+            await settle()
+        assert values(sink, "bms_flux/bus/state")[-1]["bus_problem"] is True
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+
+@pytest.mark.asyncio
+async def test_without_configured_packs_only_a_silent_bus_is_a_problem() -> None:
+    transport, sink, clock = FakeTransport(), MemoryMQTT(), ManualClock()
+    task = asyncio.create_task(Bridge(transport, SeplosV3Decoder(), sink, [], clock).run())
+    try:
+        await settle()
+        assert values(sink, "bms_flux/bus/state")[-1]["bus_problem"] is True
+        transport.chunks.put_nowait(full_set())
+        await settle()
+        assert values(sink, "bms_flux/bus/state")[-1]["bus_problem"] is False
+        clock.advance(60)
+        await settle()
+        assert values(sink, "bms_flux/bus/state")[-1]["bus_problem"] is True
     finally:
         task.cancel()
         with pytest.raises(asyncio.CancelledError):

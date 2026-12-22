@@ -39,7 +39,7 @@ class BankPublisher:
         self._deadline = clock.now() + snapshot_interval_s
         self._available: bool | None = None
         self._bus: BusState | None = None
-        self._frames: deque[tuple[float, int, int]] = deque()
+        self._frames: deque[tuple[float, int]] = deque()
         self._crc_errors = 0
         self._master_seen: float | None = None
         self._start = clock.now()
@@ -161,10 +161,9 @@ class BankPublisher:
 
     def record_frames(self, frames: list[Frame], crc_errors: int) -> None:
         now = self._clock.now()
-        errors = crc_errors - self._crc_errors
         self._crc_errors = crc_errors
-        if frames or errors:
-            self._frames.append((now, len(frames), errors))
+        if frames:
+            self._frames.append((now, len(frames)))
         if any(frame.kind == "resp" and frame.data[0] == 1 for frame in frames):
             self._master_seen = now
 
@@ -186,7 +185,7 @@ class BankPublisher:
         now = self._clock.now()
         while self._frames and self._frames[0][0] <= now - BUS_HEALTH_WINDOW_S:
             self._frames.popleft()
-        good = sum(count for _, count, _ in self._frames)
+        good = sum(count for _, count in self._frames)
         self._gap_ends = [end for end in self._gap_ends if end > now - BUS_HEALTH_WINDOW_S]
         addresses = self._identity.serials
         # A block never seen since start counts as a gap open since start, so a
