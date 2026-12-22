@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5
+
+- `Bus problem` now means that readings are being missed. It comes on when no valid frame arrives for 60 seconds, or when any configured pack's PIA, PIB or PIC block is missing for more than 5 seconds, and it stays on until 60 seconds after the gap closes. Before, it compared CRC errors with good frames, so noise between frames turned it on although no reading was lost.
+- A configured pack that is switched off now keeps `Bus problem` on.
+- `CRC errors` is counted as before. It includes noise between frames, so a rising count alone is not a fault.
+
 ## 0.1.4
 
 - The current and the maximum and minimum cell voltage sensors now set `force_update`, as Reported SoC does. Home Assistant records every report even when the value is unchanged, so an automation that checks `last_reported` no longer sees a steadily charging pack as stale.
