@@ -11,13 +11,11 @@ from bms_flux.frames import Frame
 from bms_flux.identity import PackIdentity
 from bms_flux.mqtt import MQTTSink
 from bms_flux.readings import FieldValue
-from bms_flux.settings import (
-    BUS_HEALTH_CLEAR_RATIO,
-    BUS_HEALTH_PROBLEM_RATIO,
-    BUS_HEALTH_WINDOW_S,
-    DISCOVERY_PREFIX,
-)
+from bms_flux.settings import BUS_HEALTH_GAP_S, BUS_HEALTH_WINDOW_S, DISCOVERY_PREFIX
 from bms_flux.transport import BusState
+
+# The blocks the master pack polls from every pack; bus health tracks each one.
+BLOCKS = ("PIA", "PIB", "PIC")
 
 
 class BankPublisher:
@@ -44,6 +42,9 @@ class BankPublisher:
         self._frames: deque[tuple[float, int, int]] = deque()
         self._crc_errors = 0
         self._master_seen: float | None = None
+        self._start = clock.now()
+        self._arrivals: dict[tuple[int, str], float] = {}
+        self._gap_ends: list[float] = []
         self._problem = True
         self._health: dict[str, object] = {}
         self._health_deadline = clock.now()
@@ -167,16 +168,45 @@ class BankPublisher:
         if any(frame.kind == "resp" and frame.data[0] == 1 for frame in frames):
             self._master_seen = now
 
+    def record_arrival(self, address: int, block: str, now: float) -> None:
+        """Note a CRC-valid response for a configured address and block.
+
+        Arrival is judged before PackIdentity: a fingerprint mismatch or a
+        held-back reading is not a bus fault. Unconfigured addresses are
+        ignored so a stray frame can never create a block that is then missing.
+        """
+        if address not in self._identity.serials:
+            return
+        opened = self._arrivals.get((address, block), self._start)
+        if now - opened > BUS_HEALTH_GAP_S:
+            self._gap_ends.append(now)
+        self._arrivals[(address, block)] = now
+
     async def publish_health(self) -> None:
         now = self._clock.now()
         while self._frames and self._frames[0][0] <= now - BUS_HEALTH_WINDOW_S:
             self._frames.popleft()
         good = sum(count for _, count, _ in self._frames)
-        bad = sum(count for _, _, count in self._frames)
-        ratio = bad / (good + bad) if good + bad else 0
-        if good == 0 or ratio > BUS_HEALTH_PROBLEM_RATIO:
+        self._gap_ends = [end for end in self._gap_ends if end > now - BUS_HEALTH_WINDOW_S]
+        addresses = self._identity.serials
+        # A block never seen since start counts as a gap open since start, so a
+        # configured pack that never appears keeps the problem on. A gap still
+        # open counts as soon as it passes BUS_HEALTH_GAP_S; a gap that closed
+        # counts until 60 s have passed since it closed.
+        seen_all = all(
+            (address, block) in self._arrivals for address in addresses for block in BLOCKS
+        )
+        gap_open = any(
+            now - self._arrivals.get((address, block), self._start) > BUS_HEALTH_GAP_S
+            for address in addresses
+            for block in BLOCKS
+        )
+        # bus_problem means readings are being missed, not that some frames
+        # failed CRC while valid ones still arrived: crc_errors also counts
+        # guesses inside idle-line noise between frames, which loses no readings.
+        if good == 0 or not seen_all or gap_open or self._gap_ends:
             self._problem = True
-        elif ratio < BUS_HEALTH_CLEAR_RATIO:
+        else:
             self._problem = False
         health: dict[str, object] = {
             "bus": self._bus_state(),
