@@ -287,11 +287,13 @@ async def test_recovery_snapshot_is_not_published_once_blocks_expire_mid_publish
             await task
 
 
-def decoded(name: str = "PIA", cycles: int = 100, discharge: int = 50) -> DecodedBlock:
+def decoded(
+    name: str = "PIA", cycles: int = 100, discharge: int = 50, ts: float = 0.0, address: int = 1
+) -> DecodedBlock:
     fields: dict[str, FieldValue] = (
         {"cycles": cycles, "lifetime_discharge": discharge} if name == "PIA" else {"name": name}
     )
-    return DecodedBlock(1, 0.0, name, fields)
+    return DecodedBlock(address, ts, name, fields)
 
 
 def link(identity: PackIdentity) -> LinkState:
@@ -372,6 +374,44 @@ def test_fall_while_rise_is_pending_becomes_a_pending_fall() -> None:
     assert link(identity) == "ok"
     identity.accept(decoded(cycles=99), 0.0)
     assert link(identity) == "fingerprint_mismatch"
+
+
+def test_next_expiry_is_when_the_oldest_block_of_any_ok_pack_expires() -> None:
+    packs = [Pack(address=1, serial="PACK"), Pack(address=2, serial="OTHER")]
+    identity = PackIdentity(packs, silent_after_s=10)
+    for ts, address in ((3.0, 1), (5.0, 2)):
+        for name in ("PIA", "PIB", "PIC"):
+            identity.accept(decoded(name, ts=ts, address=address), ts)
+    assert identity.links == {"PACK": "ok", "OTHER": "ok"}
+    assert identity.next_expiry(6.0) == 13.0
+    identity.accept(decoded("PIA", ts=6.0), 6.0)
+    identity.accept(decoded("PIB", ts=6.0), 6.0)
+    # PACK's PIC is still from 3.0, so refreshing its other blocks buys no time.
+    assert identity.next_expiry(6.0) == 13.0
+    identity.accept(decoded("PIC", ts=6.0), 6.0)
+    assert identity.next_expiry(6.0) == 15.0
+
+
+def test_next_expiry_ignores_silent_packs_and_stays_in_the_future() -> None:
+    # The publisher sleeps until next_expiry; a time already past would make it spin.
+    identity = PackIdentity([Pack(address=1, serial="PACK")], silent_after_s=10)
+    assert identity.next_expiry(4.0) == 14.0
+    identity = baseline()
+    identity.expire(25.0)
+    assert link(identity) == "silent"
+    assert identity.readings("PACK")
+    assert identity.next_expiry(25.0) == 35.0
+
+
+def test_block_aged_exactly_silent_after_cannot_complete_a_recovery() -> None:
+    identity = PackIdentity([Pack(address=1, serial="PACK")], silent_after_s=10)
+    identity.accept(decoded("PIA", ts=0.0), 0.0)
+    identity.accept(decoded("PIB", ts=1.0), 1.0)
+    assert identity.accept(decoded("PIC", ts=10.0), 10.0) == []
+    assert link(identity) == "silent"
+    recovered = identity.accept(decoded("PIA", ts=10.0), 10.0)
+    assert [r.block for r in recovered] == ["PIA", "PIB", "PIC"]
+    assert link(identity) == "ok"
 
 
 @pytest.mark.asyncio
