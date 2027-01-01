@@ -285,9 +285,7 @@ class Bridge:
                                         )
                                 block = self._decoder.decode(frame.data, self._clock.now())
                                 if block is not None:
-                                    self._bank.record_arrival(
-                                        block.address, block.block, self._clock.now()
-                                    )
+                                    self._bank.record_arrival(block.address, block.block)
                                     if (
                                         block.address not in self._identity.serials
                                         and block.address not in self._unmapped

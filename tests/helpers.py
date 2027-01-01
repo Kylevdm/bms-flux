@@ -14,9 +14,14 @@ from bms_flux.clock import Clock
 class ManualClock:
     def __init__(self) -> None:
         self.time = 0.0
+        # Set to simulate the system clock being stepped: only wall time moves.
+        self.wall_step = 0.0
         self.waiters: list[tuple[float, asyncio.Future[None]]] = []
 
     def now(self) -> float:
+        return self.time + self.wall_step
+
+    def monotonic(self) -> float:
         return self.time
 
     async def sleep(self, seconds: float) -> None:

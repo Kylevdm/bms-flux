@@ -8,8 +8,11 @@ from pathlib import Path
 
 import pytest
 
+from bms_flux.bank import BLOCKS, BankPublisher
 from bms_flux.bridge import Bridge
+from bms_flux.clock import SystemClock
 from bms_flux.frames import Frame, FrameSplitter
+from bms_flux.identity import PackIdentity
 from bms_flux.protocol.seplos_v3 import SeplosV3Decoder
 from bms_flux.settings import Pack
 from tests.helpers import FakeTransport, ManualClock, MemoryMQTT, block, settle
@@ -454,3 +457,95 @@ async def test_without_configured_packs_only_a_silent_bus_is_a_problem() -> None
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
+
+
+@pytest.mark.parametrize("step", [3600.0, 30.0, -30.0, -3600.0])
+@pytest.mark.asyncio
+async def test_a_stepped_system_clock_leaves_a_healthy_bus_alone(step: float) -> None:
+    """Only the system clock moves (#49): no gap opened, so nothing may flip."""
+    packs = [Pack(address=1, serial="A"), Pack(address=2, serial="B")]
+    transport, sink, clock = FakeTransport(), MemoryMQTT(), ManualClock()
+    clock.wall_step = 1_000_000.0
+    task = asyncio.create_task(
+        Bridge(transport, SeplosV3Decoder(), sink, packs, clock, snapshot_interval_s=10).run()
+    )
+    try:
+        await settle()
+        for second in range(90):
+            if second == 70:
+                clock.wall_step += step
+                before = len(values(sink, "bms_flux/bus/state"))
+            transport.chunks.put_nowait(full_set() + full_set(2))
+            clock.advance(1)
+            await settle()
+        after = values(sink, "bms_flux/bus/state")[before:]
+        # The snapshot interval is kept too: one publish in each 10 s.
+        assert len(after) == 2
+        for health in after:
+            assert health["bus_problem"] is False
+            assert health["master_pack_seen"] is True
+            assert health["frames_per_second"] == pytest.approx(6.0)
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+
+@pytest.mark.parametrize("step", [3600.0, 30.0, 0.0, -30.0, -3600.0])
+@pytest.mark.asyncio
+async def test_a_lost_pack_is_noticed_on_time_when_the_system_clock_steps(step: float) -> None:
+    packs = [Pack(address=1, serial="A"), Pack(address=2, serial="B")]
+    transport, sink, clock = FakeTransport(), MemoryMQTT(), ManualClock()
+    clock.wall_step = 1_000_000.0
+    task = asyncio.create_task(
+        Bridge(transport, SeplosV3Decoder(), sink, packs, clock, snapshot_interval_s=10).run()
+    )
+    try:
+        await settle()
+        transport.chunks.put_nowait(full_set() + full_set(2))
+        await settle()
+        assert values(sink, "bms_flux/bus/state")[-1]["bus_problem"] is False
+        # Pack 2 is lost just as the clock steps; pack 1 keeps answering.
+        clock.wall_step += step
+        states = []
+        for _ in range(6):
+            transport.chunks.put_nowait(full_set())
+            clock.advance(1)
+            await settle()
+            states.append(values(sink, "bms_flux/bus/state")[-1]["bus_problem"])
+        assert states == [False] * 5 + [True]
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+
+@pytest.mark.asyncio
+async def test_start_and_reconnect_are_timed_on_the_monotonic_clock() -> None:
+    """Wall time is far from the monotonic reading here, as it is on a real host."""
+    sink, clock = MemoryMQTT(), ManualClock()
+    clock.wall_step = 1_000_000.0
+    identity = PackIdentity([Pack(address=1, serial="A")], 60)
+    bank = BankPublisher(sink, clock, identity, asyncio.Lock(), 10)
+    clock.advance(6)
+    frames = FrameSplitter().feed(full_set())
+    bank.record_frames(frames, 0)
+    for name in BLOCKS:
+        bank.record_arrival(1, name)
+    await bank.publish_health()
+    # The first blocks came 6 s after the start: a gap that has only just closed.
+    assert values(sink, "bms_flux/bus/state")[-1]["bus_problem"] is True
+    # A reconnect repeats bus health at once, though nothing flipped.
+    await bank.republish()
+    assert len(values(sink, "bms_flux/bus/state")) == 2
+
+
+def test_the_system_clock_measures_durations_apart_from_wall_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = SystemClock()
+    monkeypatch.setattr("bms_flux.clock.time.time", lambda: 1_800_000_000.0)
+    first = clock.monotonic()
+    monkeypatch.setattr("bms_flux.clock.time.time", lambda: 1_700_000_000.0)
+    assert clock.now() == 1_700_000_000.0
+    assert 0 <= clock.monotonic() - first < 60
