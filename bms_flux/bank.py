@@ -39,15 +39,17 @@ class BankPublisher:
         self._deadline = clock.now() + snapshot_interval_s
         self._available: bool | None = None
         self._bus: BusState | None = None
+        # Bus health is timed on the monotonic clock: a step of the system clock is
+        # neither a gap on the bus nor the end of one.
         self._frames: deque[tuple[float, int]] = deque()
         self._crc_errors = 0
         self._master_seen: float | None = None
-        self._start = clock.now()
+        self._start = clock.monotonic()
         self._arrivals: dict[tuple[int, str], float] = {}
         self._gap_ends: list[float] = []
         self._problem = True
         self._health: dict[str, object] = {}
-        self._health_deadline = clock.now()
+        self._health_deadline = clock.monotonic()
 
     async def clean_discovery(self) -> None:
         configured = set(self._identity.serials.values())
@@ -160,14 +162,14 @@ class BankPublisher:
         )
 
     def record_frames(self, frames: list[Frame], crc_errors: int) -> None:
-        now = self._clock.now()
+        now = self._clock.monotonic()
         self._crc_errors = crc_errors
         if frames:
             self._frames.append((now, len(frames)))
         if any(frame.kind == "resp" and frame.data[0] == 1 for frame in frames):
             self._master_seen = now
 
-    def record_arrival(self, address: int, block: str, now: float) -> None:
+    def record_arrival(self, address: int, block: str) -> None:
         """Note a CRC-valid response for a configured address and block.
 
         Arrival is judged before PackIdentity: a fingerprint mismatch or a
@@ -176,13 +178,14 @@ class BankPublisher:
         """
         if address not in self._identity.serials:
             return
+        now = self._clock.monotonic()
         opened = self._arrivals.get((address, block), self._start)
         if now - opened > BUS_HEALTH_GAP_S:
             self._gap_ends.append(now)
         self._arrivals[(address, block)] = now
 
     async def publish_health(self) -> None:
-        now = self._clock.now()
+        now = self._clock.monotonic()
         while self._frames and self._frames[0][0] <= now - BUS_HEALTH_WINDOW_S:
             self._frames.popleft()
         good = sum(count for _, count in self._frames)
@@ -230,7 +233,7 @@ class BankPublisher:
         """Restore bank availability, snapshot and bus health after reconnect."""
         self._available = None
         self._deadline = self._clock.now()
-        self._health_deadline = self._clock.now()
+        self._health_deadline = self._clock.monotonic()
         await self.sync()
         await self.publish_health()
 
